@@ -108,10 +108,7 @@ void main() {
       'profileBackgroundColor': null,
       'iosPreferredContentSize': null,
       'iosLocalPreviewWidthRatio': null,
-      'desktopReturnLabel': null,
-      'desktopHangUpLabel': null,
-      'desktopStopPresentingLabel': null,
-      'desktopMinimizeLabel': null,
+      'desktopControls': null,
       'participants': [
         {
           'id': 'remote',
@@ -189,6 +186,41 @@ void main() {
         SystemPipAction.hangUp,
         SystemPipAction.stopPresenting,
       ]);
+    });
+  });
+
+  test('setNativeContent sends the desktop window controls', () async {
+    await platform.setNativeContent(
+      NativePipContent.videoCall(
+        participants: const [PipParticipant(id: 'remote', displayName: 'Dana')],
+        desktopControls: const DesktopPipControls(
+          isMuted: true,
+          isCameraOn: false,
+          canUseCamera: true,
+          muteLabel: 'Mute',
+          unmuteLabel: 'Unmute',
+          cameraLabel: 'Video',
+          returnLabel: 'Expand',
+          minimizeLabel: 'Minimize',
+          closeLabel: 'Close',
+          hangUpLabel: 'Hang up',
+        ),
+      ),
+    );
+
+    final sent = calls.single.arguments as Map;
+    expect(sent['desktopControls'], {
+      'isMuted': true,
+      'isCameraOn': false,
+      'canUseCamera': true,
+      'muteLabel': 'Mute',
+      'unmuteLabel': 'Unmute',
+      'cameraLabel': 'Video',
+      'returnLabel': 'Expand',
+      'minimizeLabel': 'Minimize',
+      'closeLabel': 'Close',
+      'hangUpLabel': 'Hang up',
+      'stopPresentingLabel': null,
     });
   });
 }

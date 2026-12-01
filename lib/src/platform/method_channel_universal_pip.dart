@@ -147,10 +147,7 @@ class MethodChannelUniversalPip extends UniversalPipPlatform {
           content.iosVideoCallPreferredContentSize,
         ),
         'iosLocalPreviewWidthRatio': content.iosVideoCallLocalPreviewWidthRatio,
-        'desktopReturnLabel': content.desktopReturnLabel,
-        'desktopHangUpLabel': content.desktopHangUpLabel,
-        'desktopStopPresentingLabel': content.desktopStopPresentingLabel,
-        'desktopMinimizeLabel': content.desktopMinimizeLabel,
+        'desktopControls': content.desktopControls?.toMap(),
         'participants': content.participants
             .map(
               (participant) => <String, Object?>{

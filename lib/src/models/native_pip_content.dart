@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import 'desktop_pip_controls.dart';
 import 'pip_participant.dart';
 
 enum NativePipContentType { videoPlayer, videoCall }
@@ -18,10 +19,7 @@ class NativePipContent {
     this.videoCallProfileBackgroundColor,
     this.iosVideoCallPreferredContentSize,
     this.iosVideoCallLocalPreviewWidthRatio,
-    this.desktopReturnLabel,
-    this.desktopHangUpLabel,
-    this.desktopStopPresentingLabel,
-    this.desktopMinimizeLabel,
+    this.desktopControls,
     this.participants = const [],
   });
 
@@ -51,10 +49,7 @@ class NativePipContent {
     Color? profileBackgroundColor,
     Size? iosPreferredContentSize,
     double? iosLocalPreviewWidthRatio,
-    String? desktopReturnLabel,
-    String? desktopHangUpLabel,
-    String? desktopStopPresentingLabel,
-    String? desktopMinimizeLabel,
+    DesktopPipControls? desktopControls,
   }) {
     return NativePipContent._(
       type: NativePipContentType.videoCall,
@@ -64,10 +59,7 @@ class NativePipContent {
       videoCallProfileBackgroundColor: profileBackgroundColor,
       iosVideoCallPreferredContentSize: iosPreferredContentSize,
       iosVideoCallLocalPreviewWidthRatio: iosLocalPreviewWidthRatio,
-      desktopReturnLabel: desktopReturnLabel,
-      desktopHangUpLabel: desktopHangUpLabel,
-      desktopStopPresentingLabel: desktopStopPresentingLabel,
-      desktopMinimizeLabel: desktopMinimizeLabel,
+      desktopControls: desktopControls,
     );
   }
 
@@ -83,12 +75,6 @@ class NativePipContent {
   final Color? videoCallProfileBackgroundColor;
   final Size? iosVideoCallPreferredContentSize;
   final double? iosVideoCallLocalPreviewWidthRatio;
-
-  final String? desktopReturnLabel;
-  final String? desktopHangUpLabel;
-
-  final String? desktopStopPresentingLabel;
-
-  final String? desktopMinimizeLabel;
+  final DesktopPipControls? desktopControls;
   final List<PipParticipant> participants;
 }

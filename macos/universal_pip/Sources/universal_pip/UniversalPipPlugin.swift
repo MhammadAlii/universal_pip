@@ -87,17 +87,53 @@ public class UniversalPipPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     case .returnToCall:
       close()
       FloatingCallPanel.bringAppForward()
-    case .hangUp, .stopPresenting:
+    case .close:
+      close()
+    case .hangUp, .stopPresenting, .toggleMute, .toggleCamera:
       break
     }
     eventSink?(["type": "action", "action": action.rawValue])
   }
 }
 
+/// A button of the window; the raw values are the Dart enum's names.
 enum FloatingCallAction: String {
   case returnToCall
   case hangUp
   case stopPresenting
+  case toggleMute
+  case toggleCamera
+  case close
+}
+
+/// This user's microphone and camera, and the labels of the window's buttons.
+struct FloatingCallControls {
+  let isMuted: Bool
+  let isCameraOn: Bool
+  let canUseCamera: Bool
+  let muteLabel: String
+  let unmuteLabel: String
+  let cameraLabel: String
+  let returnLabel: String
+  let minimizeLabel: String
+  let closeLabel: String
+  let hangUpLabel: String
+  let stopPresentingLabel: String?
+
+  init?(_ map: [String: Any]?) {
+    guard let map else { return nil }
+    isMuted = map["isMuted"] as? Bool ?? false
+    isCameraOn = map["isCameraOn"] as? Bool ?? false
+    canUseCamera = map["canUseCamera"] as? Bool ?? false
+    muteLabel = map["muteLabel"] as? String ?? ""
+    unmuteLabel = map["unmuteLabel"] as? String ?? ""
+    cameraLabel = map["cameraLabel"] as? String ?? ""
+    returnLabel = map["returnLabel"] as? String ?? ""
+    minimizeLabel = map["minimizeLabel"] as? String ?? ""
+    closeLabel = map["closeLabel"] as? String ?? ""
+    hangUpLabel = map["hangUpLabel"] as? String ?? ""
+    stopPresentingLabel = map["stopPresentingLabel"] as? String
+  }
 }
 
 struct FloatingCallContent {
@@ -111,11 +147,7 @@ struct FloatingCallContent {
   let avatarAuthToken: String?
   let backgroundColor: NSColor
   let profileColor: NSColor
-  let returnLabel: String?
-  let hangUpLabel: String?
-
-  let stopPresentingLabel: String?
-  let minimizeLabel: String?
+  let controls: FloatingCallControls?
 
   init?(_ map: [String: Any]?) {
     guard let map, map["type"] as? String == "videoCall",
@@ -135,10 +167,7 @@ struct FloatingCallContent {
     avatarAuthToken = person["avatarAuthToken"] as? String
     backgroundColor = NSColor(argb: map["backgroundColor"]) ?? .black
     profileColor = NSColor(argb: map["profileBackgroundColor"]) ?? .darkGray
-    returnLabel = map["desktopReturnLabel"] as? String
-    hangUpLabel = map["desktopHangUpLabel"] as? String
-    stopPresentingLabel = map["desktopStopPresentingLabel"] as? String
-    minimizeLabel = map["desktopMinimizeLabel"] as? String
+    controls = FloatingCallControls(map["desktopControls"] as? [String: Any])
   }
 
   private static func initials(of name: String) -> String {
@@ -148,19 +177,24 @@ struct FloatingCallContent {
 }
 
 final class FloatingCallPanel: NSPanel {
-  private static let size = NSSize(width: 320, height: FloatingCallView.headerHeight + 180)
+  static let defaultWidth: CGFloat = 320
   private static let margin: CGFloat = 20
-  private static var lastOrigin: NSPoint?
+
+  /// Where the user left it, and at what size, for the next time it opens.
+  private static var lastFrame: NSRect?
 
   private let callView: FloatingCallView
 
+  /// The header, over the video at 16:9.
+  static func size(width: CGFloat) -> NSSize {
+    NSSize(width: width, height: FloatingCallView.headerHeight + width * 9 / 16)
+  }
+
   init(onAction: @escaping (FloatingCallAction) -> Void) {
-    callView = FloatingCallView(
-      frame: NSRect(origin: .zero, size: FloatingCallPanel.size),
-      onAction: onAction
-    )
+    let size = FloatingCallPanel.size(width: FloatingCallPanel.defaultWidth)
+    callView = FloatingCallView(frame: NSRect(origin: .zero, size: size), onAction: onAction)
     super.init(
-      contentRect: NSRect(origin: .zero, size: FloatingCallPanel.size),
+      contentRect: NSRect(origin: .zero, size: size),
       styleMask: [.borderless, .nonactivatingPanel, .miniaturizable],
       backing: .buffered,
       defer: false
@@ -183,21 +217,24 @@ final class FloatingCallPanel: NSPanel {
     title = content.name
     callView.show(content)
     guard !isVisible, !isMiniaturized else { return }
-    setFrameOrigin(FloatingCallPanel.lastOrigin ?? defaultOrigin())
+    setFrame(FloatingCallPanel.lastFrame ?? defaultFrame(), display: true)
     orderFrontRegardless()
   }
 
   func dismiss() {
-    if !isMiniaturized { FloatingCallPanel.lastOrigin = frame.origin }
+    if !isMiniaturized { FloatingCallPanel.lastFrame = frame }
     callView.stopVideo()
     orderOut(nil)
   }
 
-  private func defaultOrigin() -> NSPoint {
+  private func defaultFrame() -> NSRect {
     let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
-    return NSPoint(
-      x: visible.maxX - FloatingCallPanel.size.width - FloatingCallPanel.margin,
-      y: visible.minY + FloatingCallPanel.margin
+    let size = FloatingCallPanel.size(width: FloatingCallPanel.defaultWidth)
+    return NSRect(
+      x: visible.maxX - size.width - FloatingCallPanel.margin,
+      y: visible.minY + FloatingCallPanel.margin,
+      width: size.width,
+      height: size.height
     )
   }
 
@@ -219,10 +256,13 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
   private let muteIcon = NSImageView()
   private let caption = NSView()
   private let header = NSView()
-  private let minimizeButton: CircleButton
-  private let returnButton: CircleButton
+  private let muteButton: CircleButton
+  private let cameraButton: CircleButton
   private let stopPresentingButton: CircleButton
   private let hangUpButton: CircleButton
+  private let returnButton: CircleButton
+  private let minimizeButton: CircleButton
+  private let closeButton: CircleButton
 
   static let headerHeight: CGFloat = 30
 
@@ -232,14 +272,19 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
   private var dragStart: NSPoint?
   private var didDrag = false
 
+  /// Dragging the bottom-right corner resizes instead of moving.
+  private var isResizing = false
+  private static let resizeCorner: CGFloat = 18
+  private static let minWidth: CGFloat = 240
+  private static let maxWidth: CGFloat = 640
+
   init(frame: NSRect, onAction: @escaping (FloatingCallAction) -> Void) {
     self.onAction = onAction
-    let quiet = NSColor.white.withAlphaComponent(0.16)
-    minimizeButton = CircleButton(symbol: "minus", background: quiet) {}
-    returnButton = CircleButton(
-      symbol: "arrow.up.left.and.arrow.down.right",
-      background: quiet
-    ) { onAction(.returnToCall) }
+    let quiet = FloatingCallView.quiet
+    muteButton = CircleButton(symbol: "mic.fill", background: quiet) { onAction(.toggleMute) }
+    cameraButton = CircleButton(symbol: "video.fill", background: quiet) {
+      onAction(.toggleCamera)
+    }
     stopPresentingButton = CircleButton(
       symbol: "rectangle.on.rectangle.slash",
       fallbackSymbol: "stop.fill",
@@ -248,6 +293,12 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
     hangUpButton = CircleButton(symbol: "phone.down.fill", background: .systemRed) {
       onAction(.hangUp)
     }
+    returnButton = CircleButton(
+      symbol: "arrow.up.left.and.arrow.down.right",
+      background: quiet
+    ) { onAction(.returnToCall) }
+    minimizeButton = CircleButton(symbol: "minus", background: quiet) {}
+    closeButton = CircleButton(symbol: "xmark", background: quiet) { onAction(.close) }
     super.init(frame: frame)
     wantsLayer = true
     layer?.cornerRadius = 12
@@ -276,26 +327,27 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
     header.wantsLayer = true
     header.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.92).cgColor
     minimizeButton.onPress = { [weak self] in self?.window?.miniaturize(nil) }
-    [minimizeButton, returnButton, stopPresentingButton, hangUpButton]
-      .forEach(header.addSubview)
+    (callButtons + windowButtons).forEach(header.addSubview)
     addSubview(header)
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+  private static let quiet = NSColor.white.withAlphaComponent(0.16)
+
+  /// Acting on the call, at the start of the header.
+  private var callButtons: [CircleButton] {
+    [muteButton, cameraButton, stopPresentingButton, hangUpButton]
+  }
+
+  /// Acting on the window, at its end.
+  private var windowButtons: [CircleButton] { [returnButton, minimizeButton, closeButton] }
+
   func show(_ content: FloatingCallContent) {
     layer?.backgroundColor = content.backgroundColor.cgColor
     nameLabel.stringValue = content.name
     muteIcon.isHidden = !content.isMuted
-    minimizeButton.toolTip = content.minimizeLabel
-    minimizeButton.setAccessibilityLabel(content.minimizeLabel)
-    returnButton.toolTip = content.returnLabel
-    returnButton.setAccessibilityLabel(content.returnLabel)
-    hangUpButton.toolTip = content.hangUpLabel
-    hangUpButton.setAccessibilityLabel(content.hangUpLabel)
-    stopPresentingButton.isHidden = content.stopPresentingLabel == nil
-    stopPresentingButton.toolTip = content.stopPresentingLabel
-    stopPresentingButton.setAccessibilityLabel(content.stopPresentingLabel)
+    showControls(content.controls)
     avatar.show(content)
     attach(trackId: content.showsVideo ? content.trackId : nil)
     videoView.isHidden = track == nil
@@ -304,6 +356,32 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
   }
 
   func stopVideo() { attach(trackId: nil) }
+
+  /// Without controls, only the window's own buttons work.
+  private func showControls(_ controls: FloatingCallControls?) {
+    [muteButton, cameraButton, stopPresentingButton].forEach { $0.isHidden = controls == nil }
+    guard let controls else { return }
+    muteButton.setSymbol(controls.isMuted ? "mic.slash.fill" : "mic.fill")
+    FloatingCallView.setOff(muteButton, controls.isMuted)
+    muteButton.label = controls.isMuted ? controls.unmuteLabel : controls.muteLabel
+    cameraButton.setSymbol(controls.isCameraOn ? "video.fill" : "video.slash.fill")
+    FloatingCallView.setOff(cameraButton, !controls.isCameraOn)
+    cameraButton.label = controls.cameraLabel
+    cameraButton.isEnabled = controls.canUseCamera
+    stopPresentingButton.isHidden = controls.stopPresentingLabel == nil
+    stopPresentingButton.label = controls.stopPresentingLabel
+    hangUpButton.label = controls.hangUpLabel
+    returnButton.label = controls.returnLabel
+    minimizeButton.label = controls.minimizeLabel
+    closeButton.label = controls.closeLabel
+    needsLayout = true
+  }
+
+  /// Muted, or the camera off: a light button, as in the call's controls.
+  private static func setOff(_ button: CircleButton, _ isOff: Bool) {
+    button.background = isOff ? .white : quiet
+    button.tint = isOff ? .black : .white
+  }
 
   private func attach(trackId: String?) {
     guard trackId != self.trackId else { return }
@@ -366,19 +444,33 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
     caption.frame = CGRect(x: 8, y: 8, width: padding * 2 + labelWidth + icon, height: height)
   }
 
+  /// The call's buttons from the start, the window's from the end.
   private func layoutHeader() {
     let size = CircleButton.size
     let gap: CGFloat = 6
     let padding: CGFloat = 8
     let y = (FloatingCallView.headerHeight - size) / 2
-    let buttons = [minimizeButton, returnButton, stopPresentingButton, hangUpButton]
-      .filter { !$0.isHidden }
-    var x = header.bounds.width - padding
-    for button in buttons.reversed() {
+    var x = padding
+    for button in callButtons where !button.isHidden {
+      button.frame = CGRect(x: x, y: y, width: size, height: size)
+      x += size + gap
+    }
+    x = header.bounds.width - padding
+    for button in windowButtons.reversed() where !button.isHidden {
       x -= size
       button.frame = CGRect(x: x, y: y, width: size, height: size)
       x -= gap
     }
+  }
+
+  private var resizeCornerRect: NSRect {
+    let side = FloatingCallView.resizeCorner
+    return NSRect(x: bounds.width - side, y: 0, width: side, height: side)
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(resizeCornerRect, cursor: .crosshair)
   }
 
   func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {
@@ -401,6 +493,7 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
   override func mouseDown(with event: NSEvent) {
     dragStart = NSEvent.mouseLocation
     didDrag = false
+    isResizing = resizeCornerRect.contains(convert(event.locationInWindow, from: nil))
   }
 
   override func mouseDragged(with event: NSEvent) {
@@ -410,12 +503,37 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
     let dy = now.y - start.y
     if !didDrag, abs(dx) + abs(dy) < 3 { return }
     didDrag = true
-    window.setFrameOrigin(NSPoint(x: window.frame.origin.x + dx, y: window.frame.origin.y + dy))
+    if isResizing {
+      resize(window, by: dx)
+    } else {
+      window.setFrameOrigin(NSPoint(x: window.frame.origin.x + dx, y: window.frame.origin.y + dy))
+    }
     dragStart = now
   }
 
+  /// Wider or narrower, the video staying 16:9 and the top-left corner put.
+  private func resize(_ window: NSWindow, by dx: CGFloat) {
+    let width = min(
+      max(window.frame.width + dx, FloatingCallView.minWidth),
+      FloatingCallView.maxWidth
+    )
+    let size = FloatingCallPanel.size(width: width)
+    window.setFrame(
+      NSRect(
+        x: window.frame.minX,
+        y: window.frame.maxY - size.height,
+        width: size.width,
+        height: size.height
+      ),
+      display: true
+    )
+  }
+
   override func mouseUp(with event: NSEvent) {
-    defer { dragStart = nil }
+    defer {
+      dragStart = nil
+      isResizing = false
+    }
     if !didDrag { onAction(.returnToCall) }
   }
 }
@@ -489,7 +607,25 @@ final class CircleButton: NSView {
 
   var onPress: () -> Void
   private let icon = NSImageView()
-  private let background: NSColor
+
+  var background: NSColor {
+    didSet { layer?.backgroundColor = background.cgColor }
+  }
+
+  var tint: NSColor = .white {
+    didSet { icon.contentTintColor = tint }
+  }
+
+  var label: String? {
+    didSet {
+      toolTip = label
+      setAccessibilityLabel(label)
+    }
+  }
+
+  var isEnabled = true {
+    didSet { alphaValue = isEnabled ? 1 : 0.4 }
+  }
 
   init(
     symbol: String,
@@ -528,18 +664,21 @@ final class CircleButton: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   override func mouseDown(with event: NSEvent) {
+    guard isEnabled else { return }
     layer?.backgroundColor = background.blended(withFraction: 0.25, of: .black)?.cgColor
   }
 
   override func mouseDragged(with event: NSEvent) {}
 
   override func mouseUp(with event: NSEvent) {
+    guard isEnabled else { return }
     layer?.backgroundColor = background.cgColor
     let point = convert(event.locationInWindow, from: nil)
     if bounds.contains(point) { onPress() }
   }
 
   override func accessibilityPerformPress() -> Bool {
+    guard isEnabled else { return false }
     onPress()
     return true
   }

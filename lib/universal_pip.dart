@@ -1,6 +1,7 @@
 export 'src/config/universal_pip_config.dart';
 export 'src/controller/universal_pip_controller.dart';
 export 'src/controller/universal_pip_state.dart';
+export 'src/models/desktop_pip_controls.dart';
 export 'src/models/native_pip_content.dart';
 export 'src/models/pip_participant.dart';
 export 'src/models/system_pip_action.dart';
