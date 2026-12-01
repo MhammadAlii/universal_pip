@@ -3,6 +3,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_web_plugins/flutter_web_plugins.dart';
 import 'package:web/web.dart' as web;
 
@@ -143,15 +144,23 @@ class UniversalPipWeb extends UniversalPipPlatform {
     final actionHandler = handler == null
         ? null
         : ((JSAny? _) {
+            debugPrint('[UniversalPip] browser asked for picture-in-picture');
             unawaited(_webAutoEnterHandler?.call());
           }).toJS;
     try {
       (mediaSession as JSObject).callMethod<JSAny?>(
         'setActionHandler'.toJS,
-        <JSAny?>['enterpictureinpicture'.toJS, actionHandler].toJS,
+        'enterpictureinpicture'.toJS,
+        actionHandler,
       );
-    } catch (_) {
-      // The Media Session PiP action is unavailable in older browsers.
+      debugPrint(
+        '[UniversalPip] automatic picture-in-picture '
+        '${handler == null ? 'off' : 'on'}',
+      );
+    } catch (error) {
+      debugPrint(
+        '[UniversalPip] automatic picture-in-picture unavailable: $error',
+      );
     }
   }
 
