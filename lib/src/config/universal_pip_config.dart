@@ -6,6 +6,7 @@ class UniversalPipConfig {
     this.enableSystemPip = true,
     this.enableWebDocumentPip = false,
     this.autoEnterSystemPip = true,
+    this.autoEnterSystemPipWhenInactive = false,
     this.preRenderSystemSurfaceBeforeSystemPip = true,
     this.androidSeamlessResize = true,
     this.androidAutoEnterOnUserLeave = true,
@@ -25,6 +26,8 @@ class UniversalPipConfig {
   final bool enableSystemPip;
   final bool enableWebDocumentPip;
   final bool autoEnterSystemPip;
+
+  final bool autoEnterSystemPipWhenInactive;
   final bool preRenderSystemSurfaceBeforeSystemPip;
   final bool androidSeamlessResize;
   final bool androidAutoEnterOnUserLeave;

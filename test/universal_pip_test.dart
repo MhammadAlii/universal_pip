@@ -56,6 +56,10 @@ class MockUniversalPipPlatform
   Stream<bool> get systemPipModeStream => pipModeController.stream;
 
   @override
+  Stream<SystemPipAction> get systemPipActionStream =>
+      const Stream<SystemPipAction>.empty();
+
+  @override
   Object? get systemPipWindow => null;
 
   @override

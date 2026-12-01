@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../models/native_pip_content.dart';
+import '../models/system_pip_action.dart';
 import 'universal_pip_platform.dart';
 
 class MethodChannelUniversalPip extends UniversalPipPlatform {
@@ -12,6 +13,10 @@ class MethodChannelUniversalPip extends UniversalPipPlatform {
 
   @visibleForTesting
   final eventChannel = const EventChannel('universal_pip/events');
+
+  late final Stream<Object?> _events = eventChannel
+      .receiveBroadcastStream()
+      .handleError((_) {}, test: (error) => error is MissingPluginException);
 
   @override
   Future<bool> isSystemPipSupported() async {
@@ -107,11 +112,18 @@ class MethodChannelUniversalPip extends UniversalPipPlatform {
   }
 
   @override
-  Stream<bool> get systemPipModeStream => eventChannel
-      .receiveBroadcastStream()
-      .where((event) => event is bool)
-      .cast<bool>()
-      .handleError((_) {}, test: (error) => error is MissingPluginException);
+  Stream<bool> get systemPipModeStream =>
+      _events.where((event) => event is bool).cast<bool>();
+
+  @override
+  Stream<SystemPipAction> get systemPipActionStream => _events.expand(
+    (event) => [
+      if (event is Map && event['type'] == 'action')
+        ...SystemPipAction.values.where(
+          (action) => action.name == event['action'],
+        ),
+    ],
+  );
 
   Map<String, Object?>? _serializeNativeContent(NativePipContent? content) {
     if (content == null) return null;
@@ -135,6 +147,10 @@ class MethodChannelUniversalPip extends UniversalPipPlatform {
           content.iosVideoCallPreferredContentSize,
         ),
         'iosLocalPreviewWidthRatio': content.iosVideoCallLocalPreviewWidthRatio,
+        'desktopReturnLabel': content.desktopReturnLabel,
+        'desktopHangUpLabel': content.desktopHangUpLabel,
+        'desktopStopPresentingLabel': content.desktopStopPresentingLabel,
+        'desktopMinimizeLabel': content.desktopMinimizeLabel,
         'participants': content.participants
             .map(
               (participant) => <String, Object?>{

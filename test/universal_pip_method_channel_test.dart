@@ -108,11 +108,16 @@ void main() {
       'profileBackgroundColor': null,
       'iosPreferredContentSize': null,
       'iosLocalPreviewWidthRatio': null,
+      'desktopReturnLabel': null,
+      'desktopHangUpLabel': null,
+      'desktopStopPresentingLabel': null,
+      'desktopMinimizeLabel': null,
       'participants': [
         {
           'id': 'remote',
           'displayName': 'Remote User',
           'avatarUrl': 'https://example.com/avatar.png',
+          'avatarAuthToken': null,
           'avatarFallbackUrl': 'https://example.com/fallback.png',
           'avatarFallbackText': 'Guest',
           'nativeVideoTrackId': null,
@@ -124,6 +129,7 @@ void main() {
           'id': 'local',
           'displayName': 'You',
           'avatarUrl': null,
+          'avatarAuthToken': null,
           'avatarFallbackUrl': null,
           'avatarFallbackText': null,
           'nativeVideoTrackId': null,
@@ -144,6 +150,45 @@ void main() {
       'top',
       'right',
       'bottom',
+    });
+  });
+
+  group('events', () {
+    const eventChannel = EventChannel('universal_pip/events');
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockStreamHandler(eventChannel, null);
+    });
+
+    test('modes and window buttons arrive on one channel together', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockStreamHandler(
+            eventChannel,
+            MockStreamHandler.inline(
+              onListen: (_, sink) {
+                sink.success(true);
+                sink.success({'type': 'action', 'action': 'hangUp'});
+                sink.success({'type': 'action', 'action': 'unknown'});
+                sink.success({'type': 'debug', 'message': 'ignored'});
+                sink.success({'type': 'action', 'action': 'stopPresenting'});
+                sink.success(false);
+                sink.endOfStream();
+              },
+            ),
+          );
+      final platform = MethodChannelUniversalPip();
+
+      final results = await Future.wait([
+        platform.systemPipModeStream.toList(),
+        platform.systemPipActionStream.toList(),
+      ]);
+
+      expect(results[0], [true, false]);
+      expect(results[1], [
+        SystemPipAction.hangUp,
+        SystemPipAction.stopPresenting,
+      ]);
     });
   });
 }

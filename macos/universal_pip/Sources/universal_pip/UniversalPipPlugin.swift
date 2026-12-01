@@ -1,0 +1,590 @@
+import Cocoa
+import FlutterMacOS
+import WebRTC
+
+public class UniversalPipPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
+  private var eventSink: FlutterEventSink?
+  private var lastError: String?
+  private var isEnabled = false
+  private var content: FloatingCallContent?
+  private var panel: FloatingCallPanel?
+
+  public static func register(with registrar: FlutterPluginRegistrar) {
+    let instance = UniversalPipPlugin()
+    let methods = FlutterMethodChannel(
+      name: "universal_pip/methods",
+      binaryMessenger: registrar.messenger
+    )
+    registrar.addMethodCallDelegate(instance, channel: methods)
+    FlutterEventChannel(name: "universal_pip/events", binaryMessenger: registrar.messenger)
+      .setStreamHandler(instance)
+  }
+
+  public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let arguments = call.arguments as? [String: Any]
+    switch call.method {
+    case "isSystemPipSupported":
+      result(true)
+    case "getLastSystemPipError":
+      result(lastError)
+    case "configureSystemPip":
+      isEnabled = arguments?["enabled"] as? Bool ?? false
+      if !isEnabled { close() }
+      result(nil)
+    case "setNativeContent":
+      content = FloatingCallContent(arguments)
+      if let content { panel?.show(content) } else { close() }
+      result(nil)
+    case "enterSystemPip":
+      result(open())
+    case "exitSystemPip":
+      close()
+      result(true)
+    case "updateSourceRectHint":
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  public func onListen(
+    withArguments arguments: Any?,
+    eventSink events: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    eventSink = events
+    return nil
+  }
+
+  public func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    eventSink = nil
+    return nil
+  }
+
+  private func open() -> Bool {
+    guard isEnabled, let content else {
+      lastError = isEnabled ? "No video call content to show." : "PiP is not enabled."
+      return false
+    }
+    let panel = self.panel ?? FloatingCallPanel { [weak self] action in
+      self?.handle(action)
+    }
+    self.panel = panel
+    panel.show(content)
+    lastError = nil
+    eventSink?(true)
+    return true
+  }
+
+  private func close() {
+    guard let panel else { return }
+    self.panel = nil
+    panel.dismiss()
+    eventSink?(false)
+  }
+
+  private func handle(_ action: FloatingCallAction) {
+    switch action {
+    case .returnToCall:
+      close()
+      FloatingCallPanel.bringAppForward()
+    case .hangUp, .stopPresenting:
+      break
+    }
+    eventSink?(["type": "action", "action": action.rawValue])
+  }
+}
+
+enum FloatingCallAction: String {
+  case returnToCall
+  case hangUp
+  case stopPresenting
+}
+
+struct FloatingCallContent {
+  let name: String
+  let initials: String
+  let trackId: String?
+  let showsVideo: Bool
+  let isMuted: Bool
+  let avatarUrl: URL?
+  let avatarFallbackUrl: URL?
+  let avatarAuthToken: String?
+  let backgroundColor: NSColor
+  let profileColor: NSColor
+  let returnLabel: String?
+  let hangUpLabel: String?
+
+  let stopPresentingLabel: String?
+  let minimizeLabel: String?
+
+  init?(_ map: [String: Any]?) {
+    guard let map, map["type"] as? String == "videoCall",
+      let person = (map["participants"] as? [[String: Any]])?.first
+    else { return nil }
+    let name = person["displayName"] as? String ?? ""
+    self.name = name
+    initials = (person["avatarFallbackText"] as? String)
+      ?? FloatingCallContent.initials(of: name)
+    let trackId = (person["nativeVideoTrackId"] as? String)?
+      .trimmingCharacters(in: .whitespaces)
+    self.trackId = trackId?.isEmpty == false ? trackId : nil
+    showsVideo = (person["isCameraEnabled"] as? Bool ?? false) && self.trackId != nil
+    isMuted = person["isMuted"] as? Bool ?? false
+    avatarUrl = (person["avatarUrl"] as? String).flatMap(URL.init(string:))
+    avatarFallbackUrl = (person["avatarFallbackUrl"] as? String).flatMap(URL.init(string:))
+    avatarAuthToken = person["avatarAuthToken"] as? String
+    backgroundColor = NSColor(argb: map["backgroundColor"]) ?? .black
+    profileColor = NSColor(argb: map["profileBackgroundColor"]) ?? .darkGray
+    returnLabel = map["desktopReturnLabel"] as? String
+    hangUpLabel = map["desktopHangUpLabel"] as? String
+    stopPresentingLabel = map["desktopStopPresentingLabel"] as? String
+    minimizeLabel = map["desktopMinimizeLabel"] as? String
+  }
+
+  private static func initials(of name: String) -> String {
+    let words = name.split(separator: " ").prefix(2)
+    return words.compactMap(\.first).map(String.init).joined().uppercased()
+  }
+}
+
+final class FloatingCallPanel: NSPanel {
+  private static let size = NSSize(width: 320, height: FloatingCallView.headerHeight + 180)
+  private static let margin: CGFloat = 20
+  private static var lastOrigin: NSPoint?
+
+  private let callView: FloatingCallView
+
+  init(onAction: @escaping (FloatingCallAction) -> Void) {
+    callView = FloatingCallView(
+      frame: NSRect(origin: .zero, size: FloatingCallPanel.size),
+      onAction: onAction
+    )
+    super.init(
+      contentRect: NSRect(origin: .zero, size: FloatingCallPanel.size),
+      styleMask: [.borderless, .nonactivatingPanel, .miniaturizable],
+      backing: .buffered,
+      defer: false
+    )
+    isFloatingPanel = true
+    level = .floating
+    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    hidesOnDeactivate = false
+    isReleasedWhenClosed = false
+    backgroundColor = .clear
+    isOpaque = false
+    hasShadow = true
+    sharingType = .none
+    contentView = callView
+  }
+
+  override var canBecomeKey: Bool { true }
+
+  func show(_ content: FloatingCallContent) {
+    title = content.name
+    callView.show(content)
+    guard !isVisible, !isMiniaturized else { return }
+    setFrameOrigin(FloatingCallPanel.lastOrigin ?? defaultOrigin())
+    orderFrontRegardless()
+  }
+
+  func dismiss() {
+    if !isMiniaturized { FloatingCallPanel.lastOrigin = frame.origin }
+    callView.stopVideo()
+    orderOut(nil)
+  }
+
+  private func defaultOrigin() -> NSPoint {
+    let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+    return NSPoint(
+      x: visible.maxX - FloatingCallPanel.size.width - FloatingCallPanel.margin,
+      y: visible.minY + FloatingCallPanel.margin
+    )
+  }
+
+  static func bringAppForward() {
+    NSApp.unhide(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    for window in NSApp.windows where !(window is FloatingCallPanel) && window.canBecomeMain {
+      if window.isMiniaturized { window.deminiaturize(nil) }
+      window.makeKeyAndOrderFront(nil)
+    }
+  }
+}
+
+final class FloatingCallView: NSView, RTCVideoViewDelegate {
+  private let onAction: (FloatingCallAction) -> Void
+  private let videoView = RTCMTLVideoView(frame: .zero)
+  private let avatar = AvatarView()
+  private let nameLabel = NSTextField(labelWithString: "")
+  private let muteIcon = NSImageView()
+  private let caption = NSView()
+  private let header = NSView()
+  private let minimizeButton: CircleButton
+  private let returnButton: CircleButton
+  private let stopPresentingButton: CircleButton
+  private let hangUpButton: CircleButton
+
+  static let headerHeight: CGFloat = 30
+
+  private var videoSize = CGSize.zero
+  private var track: RTCVideoTrack?
+  private var trackId: String?
+  private var dragStart: NSPoint?
+  private var didDrag = false
+
+  init(frame: NSRect, onAction: @escaping (FloatingCallAction) -> Void) {
+    self.onAction = onAction
+    let quiet = NSColor.white.withAlphaComponent(0.16)
+    minimizeButton = CircleButton(symbol: "minus", background: quiet) {}
+    returnButton = CircleButton(
+      symbol: "arrow.up.left.and.arrow.down.right",
+      background: quiet
+    ) { onAction(.returnToCall) }
+    stopPresentingButton = CircleButton(
+      symbol: "rectangle.on.rectangle.slash",
+      fallbackSymbol: "stop.fill",
+      background: quiet
+    ) { onAction(.stopPresenting) }
+    hangUpButton = CircleButton(symbol: "phone.down.fill", background: .systemRed) {
+      onAction(.hangUp)
+    }
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.cornerRadius = 12
+    layer?.masksToBounds = true
+    layer?.borderWidth = 1
+    layer?.borderColor = NSColor.white.withAlphaComponent(0.3).cgColor
+
+    videoView.delegate = self
+    addSubview(videoView)
+    addSubview(avatar)
+
+    nameLabel.textColor = .white
+    nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
+    nameLabel.lineBreakMode = .byTruncatingTail
+    muteIcon.image = NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+    muteIcon.contentTintColor = .white
+    muteIcon.imageScaling = .scaleProportionallyDown
+    caption.wantsLayer = true
+    caption.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.5).cgColor
+    caption.layer?.cornerRadius = FloatingCallView.captionHeight / 2
+    caption.addSubview(nameLabel)
+    caption.addSubview(muteIcon)
+    addSubview(caption)
+
+    header.wantsLayer = true
+    header.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.92).cgColor
+    minimizeButton.onPress = { [weak self] in self?.window?.miniaturize(nil) }
+    [minimizeButton, returnButton, stopPresentingButton, hangUpButton]
+      .forEach(header.addSubview)
+    addSubview(header)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  func show(_ content: FloatingCallContent) {
+    layer?.backgroundColor = content.backgroundColor.cgColor
+    nameLabel.stringValue = content.name
+    muteIcon.isHidden = !content.isMuted
+    minimizeButton.toolTip = content.minimizeLabel
+    minimizeButton.setAccessibilityLabel(content.minimizeLabel)
+    returnButton.toolTip = content.returnLabel
+    returnButton.setAccessibilityLabel(content.returnLabel)
+    hangUpButton.toolTip = content.hangUpLabel
+    hangUpButton.setAccessibilityLabel(content.hangUpLabel)
+    stopPresentingButton.isHidden = content.stopPresentingLabel == nil
+    stopPresentingButton.toolTip = content.stopPresentingLabel
+    stopPresentingButton.setAccessibilityLabel(content.stopPresentingLabel)
+    avatar.show(content)
+    attach(trackId: content.showsVideo ? content.trackId : nil)
+    videoView.isHidden = track == nil
+    avatar.isHidden = track != nil
+    needsLayout = true
+  }
+
+  func stopVideo() { attach(trackId: nil) }
+
+  private func attach(trackId: String?) {
+    guard trackId != self.trackId else { return }
+    track?.remove(videoView)
+    track = nil
+    self.trackId = trackId
+    videoSize = .zero
+    guard let trackId, let found = WebRTCTracks.video(id: trackId) else { return }
+    found.add(videoView)
+    track = found
+  }
+
+  override func layout() {
+    super.layout()
+    let headerHeight = FloatingCallView.headerHeight
+    header.frame = CGRect(x: 0, y: bounds.height - headerHeight, width: bounds.width, height: headerHeight)
+    layoutHeader()
+
+    let stage = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - headerHeight))
+    if videoSize.width > 0, videoSize.height > 0, stage.height > 0 {
+      let scale = min(stage.width / videoSize.width, stage.height / videoSize.height)
+      let size = CGSize(width: videoSize.width * scale, height: videoSize.height * scale)
+      videoView.frame = CGRect(
+        x: (stage.width - size.width) / 2,
+        y: (stage.height - size.height) / 2,
+        width: size.width,
+        height: size.height
+      )
+    } else {
+      videoView.frame = stage
+    }
+    avatar.frame = stage
+    layoutCaption()
+  }
+
+  private static let captionHeight: CGFloat = 22
+  private static let captionPadding: CGFloat = 10
+  private static let iconSize: CGFloat = 12
+  private static let iconGap: CGFloat = 5
+
+  private func layoutCaption() {
+    let height = FloatingCallView.captionHeight
+    let padding = FloatingCallView.captionPadding
+    let icon = muteIcon.isHidden ? 0 : FloatingCallView.iconGap + FloatingCallView.iconSize
+    let maxLabel = bounds.width - 16 - padding * 2 - icon
+    let label = nameLabel.fittingSize
+    let labelWidth = max(0, min(label.width, maxLabel))
+    nameLabel.frame = CGRect(
+      x: padding,
+      y: (height - label.height) / 2,
+      width: labelWidth,
+      height: label.height
+    )
+    muteIcon.frame = CGRect(
+      x: padding + labelWidth + FloatingCallView.iconGap,
+      y: (height - FloatingCallView.iconSize) / 2,
+      width: FloatingCallView.iconSize,
+      height: FloatingCallView.iconSize
+    )
+    caption.frame = CGRect(x: 8, y: 8, width: padding * 2 + labelWidth + icon, height: height)
+  }
+
+  private func layoutHeader() {
+    let size = CircleButton.size
+    let gap: CGFloat = 6
+    let padding: CGFloat = 8
+    let y = (FloatingCallView.headerHeight - size) / 2
+    let buttons = [minimizeButton, returnButton, stopPresentingButton, hangUpButton]
+      .filter { !$0.isHidden }
+    var x = header.bounds.width - padding
+    for button in buttons.reversed() {
+      x -= size
+      button.frame = CGRect(x: x, y: y, width: size, height: size)
+      x -= gap
+    }
+  }
+
+  func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {
+    DispatchQueue.main.async { [weak self] in
+      self?.videoSize = size
+      self?.needsLayout = true
+    }
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    var view = super.hitTest(point)
+    while let current = view, !(current is CircleButton), current !== self {
+      view = current.superview
+    }
+    return view == nil ? nil : (view is CircleButton ? view : self)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    dragStart = NSEvent.mouseLocation
+    didDrag = false
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard let window, let start = dragStart else { return }
+    let now = NSEvent.mouseLocation
+    let dx = now.x - start.x
+    let dy = now.y - start.y
+    if !didDrag, abs(dx) + abs(dy) < 3 { return }
+    didDrag = true
+    window.setFrameOrigin(NSPoint(x: window.frame.origin.x + dx, y: window.frame.origin.y + dy))
+    dragStart = now
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    defer { dragStart = nil }
+    if !didDrag { onAction(.returnToCall) }
+  }
+}
+
+final class AvatarView: NSView {
+  private let circle = NSView()
+  private let initials = NSTextField(labelWithString: "")
+  private let image = NSImageView()
+  private var loadedUrl: URL?
+  private var task: URLSessionDataTask?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    circle.wantsLayer = true
+    circle.layer?.masksToBounds = true
+    initials.textColor = .white
+    initials.font = .systemFont(ofSize: 22, weight: .semibold)
+    initials.alignment = .center
+    image.imageScaling = .scaleProportionallyUpOrDown
+    circle.addSubview(initials)
+    circle.addSubview(image)
+    addSubview(circle)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  func show(_ content: FloatingCallContent) {
+    circle.layer?.backgroundColor = content.profileColor.cgColor
+    initials.stringValue = content.initials
+    load(content.avatarUrl ?? content.avatarFallbackUrl, token: content.avatarAuthToken)
+  }
+
+  override func layout() {
+    super.layout()
+    let side = min(bounds.width, bounds.height) * 0.42
+    circle.frame = CGRect(
+      x: (bounds.width - side) / 2,
+      y: (bounds.height - side) / 2,
+      width: side,
+      height: side
+    )
+    circle.layer?.cornerRadius = side / 2
+    image.frame = circle.bounds
+    let textHeight = initials.fittingSize.height
+    initials.frame = CGRect(x: 0, y: (side - textHeight) / 2, width: side, height: textHeight)
+  }
+
+  private func load(_ url: URL?, token: String?) {
+    guard url != loadedUrl else { return }
+    loadedUrl = url
+    task?.cancel()
+    image.image = nil
+    guard let url else { return }
+    var request = URLRequest(url: url)
+    if let token, !token.isEmpty {
+      request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    }
+    task = URLSession.shared.dataTask(with: request) { [weak self] data, _, _ in
+      guard let data, let picture = NSImage(data: data) else { return }
+      DispatchQueue.main.async {
+        guard self?.loadedUrl == url else { return }
+        self?.image.image = picture
+      }
+    }
+    task?.resume()
+  }
+}
+
+final class CircleButton: NSView {
+  static let size: CGFloat = 22
+
+  var onPress: () -> Void
+  private let icon = NSImageView()
+  private let background: NSColor
+
+  init(
+    symbol: String,
+    fallbackSymbol: String? = nil,
+    background: NSColor,
+    onPress: @escaping () -> Void
+  ) {
+    self.onPress = onPress
+    self.background = background
+    super.init(frame: NSRect(x: 0, y: 0, width: CircleButton.size, height: CircleButton.size))
+    wantsLayer = true
+    layer?.backgroundColor = background.cgColor
+    layer?.cornerRadius = CircleButton.size / 2
+    layer?.masksToBounds = true
+    icon.contentTintColor = .white
+    addSubview(icon)
+    setSymbol(symbol, fallback: fallbackSymbol)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  func setSymbol(_ symbol: String, fallback: String? = nil) {
+    let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      ?? fallback.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+    icon.image = image?.withSymbolConfiguration(.init(pointSize: 10, weight: .bold))
+  }
+
+  override func layout() {
+    super.layout()
+    layer?.cornerRadius = bounds.height / 2
+    icon.frame = bounds.insetBy(dx: 5, dy: 5)
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func mouseDown(with event: NSEvent) {
+    layer?.backgroundColor = background.blended(withFraction: 0.25, of: .black)?.cgColor
+  }
+
+  override func mouseDragged(with event: NSEvent) {}
+
+  override func mouseUp(with event: NSEvent) {
+    layer?.backgroundColor = background.cgColor
+    let point = convert(event.locationInWindow, from: nil)
+    if bounds.contains(point) { onPress() }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    onPress()
+    return true
+  }
+}
+
+enum WebRTCTracks {
+  static func video(id: String) -> RTCVideoTrack? {
+    guard let pluginClass = NSClassFromString("FlutterWebRTCPlugin") as AnyObject?,
+      pluginClass.responds(to: NSSelectorFromString("sharedSingleton")),
+      let plugin = pluginClass.perform(NSSelectorFromString("sharedSingleton"))?
+        .takeUnretainedValue() as? NSObject
+    else { return nil }
+
+    let byId = NSSelectorFromString("trackForId:peerConnectionId:")
+    if plugin.responds(to: byId),
+      let track = plugin.perform(byId, with: id, with: nil)?.takeUnretainedValue()
+        as? RTCVideoTrack
+    {
+      return track
+    }
+
+    if let streams = plugin.value(forKey: "localStreams") as? [String: RTCMediaStream] {
+      for stream in streams.values {
+        if let track = stream.videoTracks.first(where: { $0.trackId == id }) { return track }
+      }
+    }
+    if let connections = plugin.value(forKey: "peerConnections") as? [String: RTCPeerConnection] {
+      for connection in connections.values {
+        for receiver in connection.receivers {
+          if let track = receiver.track as? RTCVideoTrack, track.trackId == id { return track }
+        }
+      }
+    }
+    return nil
+  }
+}
+
+extension NSColor {
+  convenience init?(argb value: Any?) {
+    guard let value = (value as? NSNumber)?.uint32Value else { return nil }
+    self.init(
+      srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+      green: CGFloat((value >> 8) & 0xFF) / 255,
+      blue: CGFloat(value & 0xFF) / 255,
+      alpha: CGFloat((value >> 24) & 0xFF) / 255
+    )
+  }
+}

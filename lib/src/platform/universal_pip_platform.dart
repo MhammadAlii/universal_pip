@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 import '../models/native_pip_content.dart';
+import '../models/system_pip_action.dart';
 import 'method_channel_universal_pip.dart';
 
 abstract class UniversalPipPlatform extends PlatformInterface {
@@ -58,4 +59,7 @@ abstract class UniversalPipPlatform extends PlatformInterface {
   void setWebAutoEnterHandler(Future<void> Function()? handler) {}
 
   Stream<bool> get systemPipModeStream => const Stream<bool>.empty();
+
+  Stream<SystemPipAction> get systemPipActionStream =>
+      const Stream<SystemPipAction>.empty();
 }

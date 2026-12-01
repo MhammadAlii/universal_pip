@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../models/native_pip_content.dart';
+import '../models/system_pip_action.dart';
 import '../platform/universal_pip_platform.dart';
 import 'universal_pip_state.dart';
 
@@ -32,6 +33,9 @@ class UniversalPipController extends ChangeNotifier {
   Future<String?> get lastSystemPipError => _platform.getLastSystemPipError();
 
   Object? get systemPipWindow => _platform.systemPipWindow;
+
+  Stream<SystemPipAction> get systemPipActions =>
+      _platform.systemPipActionStream;
 
   void setWebAutoEnterHandler(Future<void> Function()? handler) {
     _platform.setWebAutoEnterHandler(handler);

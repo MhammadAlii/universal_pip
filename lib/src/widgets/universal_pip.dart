@@ -153,7 +153,8 @@ class _UniversalPipState extends State<UniversalPip>
 
     if (state == AppLifecycleState.resumed) {
       if (widget.controller.state.isSystemPipActive &&
-          defaultTargetPlatform == TargetPlatform.iOS) {
+          (defaultTargetPlatform == TargetPlatform.iOS ||
+              defaultTargetPlatform == TargetPlatform.macOS)) {
         unawaited(_exitSystemPipAndRestore());
         return;
       }
@@ -180,7 +181,10 @@ class _UniversalPipState extends State<UniversalPip>
     // the app is actually no longer visible, which is what auto-enter
     // should key off.
     final shouldEnter =
-        state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        (state == AppLifecycleState.inactive &&
+            widget.config.autoEnterSystemPipWhenInactive);
     if (shouldEnter) {
       unawaited(_enterSystemPipFromLifecycle());
     }

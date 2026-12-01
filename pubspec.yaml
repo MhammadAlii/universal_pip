@@ -1,5 +1,5 @@
 name: universal_pip
-description: "A universal Flutter Picture-in-Picture controller with in-app PiP, Android system PiP, and web/iOS/desktop-safe fallbacks."
+description: "A universal Flutter Picture-in-Picture controller with in-app PiP, Android system PiP, a floating call window on macOS, and web/iOS/desktop-safe fallbacks."
 version: 0.0.1
 homepage:
 
@@ -51,7 +51,7 @@ flutter:
         pluginClass: UniversalPipWeb
         fileName: src/platform/universal_pip_web.dart
       macos:
-        dartPluginClass: UniversalPipDesktop
+        pluginClass: UniversalPipPlugin
       windows:
         dartPluginClass: UniversalPipDesktop
       linux:

@@ -3,7 +3,7 @@ import 'dart:ui';
 import '../models/native_pip_content.dart';
 import 'universal_pip_platform.dart';
 
-/// macOS, Windows and Linux: no system picture-in-picture, so the call stays
+/// Windows and Linux: no system picture-in-picture, so the call stays
 /// in the in-app PiP, which is drawn by Flutter and needs no native side.
 class UniversalPipDesktop extends UniversalPipPlatform {
   UniversalPipDesktop();

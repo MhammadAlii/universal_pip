@@ -18,6 +18,10 @@ class NativePipContent {
     this.videoCallProfileBackgroundColor,
     this.iosVideoCallPreferredContentSize,
     this.iosVideoCallLocalPreviewWidthRatio,
+    this.desktopReturnLabel,
+    this.desktopHangUpLabel,
+    this.desktopStopPresentingLabel,
+    this.desktopMinimizeLabel,
     this.participants = const [],
   });
 
@@ -47,6 +51,10 @@ class NativePipContent {
     Color? profileBackgroundColor,
     Size? iosPreferredContentSize,
     double? iosLocalPreviewWidthRatio,
+    String? desktopReturnLabel,
+    String? desktopHangUpLabel,
+    String? desktopStopPresentingLabel,
+    String? desktopMinimizeLabel,
   }) {
     return NativePipContent._(
       type: NativePipContentType.videoCall,
@@ -56,6 +64,10 @@ class NativePipContent {
       videoCallProfileBackgroundColor: profileBackgroundColor,
       iosVideoCallPreferredContentSize: iosPreferredContentSize,
       iosVideoCallLocalPreviewWidthRatio: iosLocalPreviewWidthRatio,
+      desktopReturnLabel: desktopReturnLabel,
+      desktopHangUpLabel: desktopHangUpLabel,
+      desktopStopPresentingLabel: desktopStopPresentingLabel,
+      desktopMinimizeLabel: desktopMinimizeLabel,
     );
   }
 
@@ -71,5 +83,12 @@ class NativePipContent {
   final Color? videoCallProfileBackgroundColor;
   final Size? iosVideoCallPreferredContentSize;
   final double? iosVideoCallLocalPreviewWidthRatio;
+
+  final String? desktopReturnLabel;
+  final String? desktopHangUpLabel;
+
+  final String? desktopStopPresentingLabel;
+
+  final String? desktopMinimizeLabel;
   final List<PipParticipant> participants;
 }
