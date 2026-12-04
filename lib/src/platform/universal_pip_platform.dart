@@ -56,6 +56,10 @@ abstract class UniversalPipPlatform extends PlatformInterface {
 
   Object? get systemPipWindow => null;
 
+  /// Moves the system PiP window with the pointer that is down, where the
+  /// app draws that window itself and it has no title bar (Windows).
+  Future<void> startSystemPipDrag() async {}
+
   void setWebAutoEnterHandler(Future<void> Function()? handler) {}
 
   Stream<bool> get systemPipModeStream => const Stream<bool>.empty();

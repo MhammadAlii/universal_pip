@@ -65,6 +65,11 @@ class MockUniversalPipPlatform
   @override
   void setWebAutoEnterHandler(Future<void> Function()? handler) {}
 
+  int dragsStarted = 0;
+
+  @override
+  Future<void> startSystemPipDrag() async => dragsStarted++;
+
   @override
   Future<void> updateSourceRectHint(Rect? rect) async {
     lastSourceRectHint = rect;

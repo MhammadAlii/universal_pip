@@ -53,7 +53,7 @@ flutter:
       macos:
         pluginClass: UniversalPipPlugin
       windows:
-        dartPluginClass: UniversalPipDesktop
+        pluginClass: UniversalPipPluginCApi
       linux:
         dartPluginClass: UniversalPipDesktop
 

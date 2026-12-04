@@ -112,6 +112,15 @@ class MethodChannelUniversalPip extends UniversalPipPlatform {
   }
 
   @override
+  Future<void> startSystemPipDrag() async {
+    try {
+      await methodChannel.invokeMethod<void>('startSystemPipDrag');
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  @override
   Stream<bool> get systemPipModeStream =>
       _events.where((event) => event is bool).cast<bool>();
 

@@ -34,6 +34,9 @@ class UniversalPipController extends ChangeNotifier {
 
   Object? get systemPipWindow => _platform.systemPipWindow;
 
+  /// See [UniversalPipPlatform.startSystemPipDrag].
+  Future<void> startSystemPipDrag() => _platform.startSystemPipDrag();
+
   Stream<SystemPipAction> get systemPipActions =>
       _platform.systemPipActionStream;
 

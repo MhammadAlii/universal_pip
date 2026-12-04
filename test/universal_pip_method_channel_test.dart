@@ -31,6 +31,11 @@ void main() {
         .setMockMethodCallHandler(methodChannel, null);
   });
 
+  test('startSystemPipDrag calls platform channel', () async {
+    await platform.startSystemPipDrag();
+    expect(calls.single.method, 'startSystemPipDrag');
+  });
+
   test('isSystemPipSupported calls platform channel', () async {
     expect(await platform.isSystemPipSupported(), isTrue);
     expect(calls.single.method, 'isSystemPipSupported');

@@ -390,8 +390,11 @@ class _UniversalPipState extends State<UniversalPip>
   bool _shouldShowSystemSurface(UniversalPipState state) {
     if (kIsWeb) return false;
     if (state.isTransitioning) return true;
+    // Android and Windows show the app's own window as the PiP, so the app
+    // draws the PiP content in it.
     return state.isSystemPipActive &&
-        defaultTargetPlatform == TargetPlatform.android;
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.windows);
   }
 
   bool _shouldShowWebDocumentSurface(UniversalPipState state) {
