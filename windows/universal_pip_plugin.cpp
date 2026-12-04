@@ -224,11 +224,16 @@ std::optional<LRESULT> UniversalPipPlugin::HandleWindowMessage(
     case WM_SIZING:
       KeepAspectWhileSizing(wparam, reinterpret_cast<RECT*>(lparam));
       return TRUE;
-    // Maximizing, as by a double click where a title bar was, would leave
-    // the window above everything at full size.
-    case WM_SYSCOMMAND:
-      if ((wparam & 0xFFF0) == SC_MAXIMIZE) return 0;
+    // Windows' own ways back to the app: clicking its taskbar button
+    // (which asks to minimize the window in front) and Win+Up (maximize).
+    case WM_SYSCOMMAND: {
+      const WPARAM command = wparam & 0xFFF0;
+      if (command == SC_MINIMIZE || command == SC_MAXIMIZE) {
+        Exit();
+        return 0;
+      }
       break;
+    }
     default:
       break;
   }
