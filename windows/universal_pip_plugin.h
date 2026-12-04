@@ -4,9 +4,14 @@
 // Must come before the other Windows headers.
 #include <windows.h>
 
-#include <flutter/event_sink.h>
+#include <string>
+
+#include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <flutter/plugin_registrar_windows.h>
+// After the headers above: it uses std::string and EncodableValue without
+// including them.
+#include <flutter/event_sink.h>
 
 #include <memory>
 #include <optional>
