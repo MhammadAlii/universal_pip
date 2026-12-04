@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:universal_pip/universal_pip.dart';
@@ -100,5 +101,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(platform.entered, 1);
     await tearDownPip(tester, controller);
+  });
+
+  testWidgets('on Windows, hiding leaves the PiP to the plugin', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final (platform, controller) = await pumpVisiblePip(
+      tester,
+      enterWhenInactive: false,
+    );
+
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pumpAndSettle();
+
+    expect(platform.entered, 0);
+    await tearDownPip(tester, controller);
+    debugDefaultTargetPlatformOverride = null;
   });
 }

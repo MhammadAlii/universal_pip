@@ -255,6 +255,13 @@ class UniversalPipController extends ChangeNotifier {
 
   void _handleSystemPipMode(bool isActive) {
     if (isActive) {
+      // Entered by the plugin itself, as Windows does on minimize: comes back
+      // to the mode it left.
+      if (defaultTargetPlatform == TargetPlatform.windows &&
+          _state.mode != UniversalPipMode.system &&
+          _state.mode != UniversalPipMode.hidden) {
+        _restoreModeAfterSystemPip = _state.mode;
+      }
       _setState(
         _state.copyWith(
           mode: UniversalPipMode.system,

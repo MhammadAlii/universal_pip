@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:ui';
 
@@ -192,6 +193,29 @@ void main() {
       expect(controller.state.isSystemPipActive, isTrue);
 
       await controller.disposeLater();
+    },
+  );
+
+  test(
+    'on Windows, a PiP the plugin started goes back to the mode it left',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final platform = MockUniversalPipPlatform();
+      final controller = UniversalPipController(platform: platform);
+      controller.showForeground(content: NativePipContent.videoPlayer());
+
+      platform.pipModeController.add(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.state.isSystemPipActive, isTrue);
+
+      platform.pipModeController.add(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.state.mode, UniversalPipMode.foreground);
+      expect(controller.state.isSystemPipActive, isFalse);
+
+      await controller.disposeLater();
+      debugDefaultTargetPlatformOverride = null;
     },
   );
 

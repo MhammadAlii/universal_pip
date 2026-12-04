@@ -184,9 +184,13 @@ class _UniversalPipState extends State<UniversalPip>
     // caused PiP to trigger on those too. `hidden`/`paused` only fire once
     // the app is actually no longer visible, which is what auto-enter
     // should key off.
+    // On Windows the plugin turns minimizing into the PiP before the window
+    // is hidden; once hidden, the window is minimized and can't become it.
+    final entersOnHidden = defaultTargetPlatform != TargetPlatform.windows;
     final shouldEnter =
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.paused ||
+        ((state == AppLifecycleState.hidden ||
+                state == AppLifecycleState.paused) &&
+            entersOnHidden) ||
         (state == AppLifecycleState.inactive &&
             widget.config.autoEnterSystemPipWhenInactive);
     if (shouldEnter) {

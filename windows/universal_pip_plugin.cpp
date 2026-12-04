@@ -209,7 +209,17 @@ void UniversalPipPlugin::StartDrag() {
 
 std::optional<LRESULT> UniversalPipPlugin::HandleWindowMessage(
     HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
-  if (!active_) return std::nullopt;
+  // Minimizing during a call (the minimize button, the taskbar button,
+  // Win+Down) shrinks the window into the PiP instead, as Teams does.
+  // Entering once the window is minimized doesn't work: Windows is still
+  // minimizing it and keeps it there.
+  if (!active_) {
+    if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_MINIMIZE &&
+        enabled_ && Enter()) {
+      return 0;
+    }
+    return std::nullopt;
+  }
   switch (message) {
     case WM_SIZING:
       KeepAspectWhileSizing(wparam, reinterpret_cast<RECT*>(lparam));
