@@ -79,6 +79,43 @@ void main() {
     );
   }
 
+  testWidgets('on Windows, coming back to the front keeps the PiP', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final controller = UniversalPipController(platform: _Platform());
+    controller.show(
+      content: NativePipContent.videoCall(participants: const []),
+      initialBounds: const Rect.fromLTWH(16, 16, 160, 90),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: UniversalPip(
+          controller: controller,
+          inAppBuilder: (context, state) => const Text('in-app'),
+          nativeSurfaceBuilder: (context, state, content) =>
+              const Text('system surface'),
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+    await controller.enterSystemPip(
+      aspectRatio: 16 / 9,
+      preRenderSystemSurface: false,
+    );
+    await tester.pump();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    expect(controller.state.isSystemPipActive, isTrue);
+    expect(find.text('system surface'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('non-web in-app PiP uses the platform-neutral builder', (
     tester,
   ) async {

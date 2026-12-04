@@ -158,6 +158,10 @@ class _UniversalPipState extends State<UniversalPip>
         unawaited(_exitSystemPipAndRestore());
         return;
       }
+      if (widget.controller.state.isSystemPipActive &&
+          defaultTargetPlatform == TargetPlatform.windows) {
+        return;
+      }
       if (widget.controller.state.mode == UniversalPipMode.system ||
           widget.controller.state.isTransitioning) {
         widget.controller.restoreAfterSystemPipExit();
