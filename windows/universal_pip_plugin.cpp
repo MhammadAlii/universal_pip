@@ -5,6 +5,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace universal_pip {
@@ -30,6 +31,16 @@ const flutter::EncodableValue* Argument(const flutter::EncodableValue* arguments
   if (map == nullptr) return nullptr;
   auto it = map->find(flutter::EncodableValue(key));
   return it == map->end() ? nullptr : &it->second;
+}
+
+// How many cells a video call's content shows, one above the other; zero
+// without content.
+int CellCount(const flutter::EncodableValue* content) {
+  const auto* participants = Argument(content, "participants");
+  const auto* list = participants == nullptr
+                         ? nullptr
+                         : std::get_if<flutter::EncodableList>(participants);
+  return list == nullptr ? 0 : static_cast<int>(list->size());
 }
 
 }  // namespace
@@ -118,9 +129,12 @@ void UniversalPipPlugin::HandleMethodCall(
   } else if (method == "startSystemPipDrag") {
     StartDrag();
     result->Success();
-  } else if (method == "setNativeContent" ||
-             method == "updateSourceRectHint") {
-    // The app draws the content itself, in its own window.
+  } else if (method == "setNativeContent") {
+    // The app draws the content itself, in its own window; its cells, at
+    // 16:9 one above the other, give the window its shape.
+    FitCells(CellCount(call.arguments()));
+    result->Success();
+  } else if (method == "updateSourceRectHint") {
     result->Success();
   } else {
     result->NotImplemented();
@@ -269,6 +283,34 @@ void UniversalPipPlugin::KeepAspectWhileSizing(WPARAM edge,
   } else {
     rect->bottom = rect->top + height;
   }
+}
+
+// Taller or shorter for [cells], the width kept unless the screen is too
+// short, the bottom-right corner put.
+void UniversalPipPlugin::FitCells(int cells) {
+  if (cells <= 0) return;
+  const double aspect_ratio = (16.0 / 9.0) / cells;
+  if (std::abs(aspect_ratio - aspect_ratio_) < 0.001) return;
+  aspect_ratio_ = aspect_ratio;
+  HWND window = AppWindow();
+  if (!active_ || window == nullptr) return;
+
+  RECT rect{};
+  if (!::GetWindowRect(window, &rect)) return;
+  MONITORINFO monitor{};
+  monitor.cbSize = sizeof(monitor);
+  ::GetMonitorInfoW(::MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                    &monitor);
+  const RECT& work = monitor.rcWork;
+  const int width = (std::min)(
+      static_cast<int>(rect.right - rect.left),
+      static_cast<int>((work.bottom - work.top) * aspect_ratio_));
+  const int height = static_cast<int>(width / aspect_ratio_);
+  const int bottom = (std::min)(static_cast<int>(rect.bottom),
+                                static_cast<int>(work.bottom));
+  const int top = (std::max)(bottom - height, static_cast<int>(work.top));
+  ::SetWindowPos(window, nullptr, rect.right - width, top, width, height,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void UniversalPipPlugin::SendMode(bool active) {

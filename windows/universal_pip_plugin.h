@@ -57,6 +57,7 @@ class UniversalPipPlugin : public flutter::Plugin {
   void Exit();
   void StartDrag();
   void KeepAspectWhileSizing(WPARAM edge, RECT* rect) const;
+  void FitCells(int cells);
   void SendMode(bool active);
 };
 

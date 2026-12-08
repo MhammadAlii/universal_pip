@@ -136,7 +136,9 @@ struct FloatingCallControls {
   }
 }
 
-struct FloatingCallContent {
+/// One cell of the window: a person, or the screen they share.
+struct FloatingCallPerson {
+  let id: String
   let name: String
   let initials: String
   let trackId: String?
@@ -145,18 +147,13 @@ struct FloatingCallContent {
   let avatarUrl: URL?
   let avatarFallbackUrl: URL?
   let avatarAuthToken: String?
-  let backgroundColor: NSColor
-  let profileColor: NSColor
-  let controls: FloatingCallControls?
 
-  init?(_ map: [String: Any]?) {
-    guard let map, map["type"] as? String == "videoCall",
-      let person = (map["participants"] as? [[String: Any]])?.first
-    else { return nil }
+  init(_ person: [String: Any]) {
     let name = person["displayName"] as? String ?? ""
+    id = person["id"] as? String ?? name
     self.name = name
     initials = (person["avatarFallbackText"] as? String)
-      ?? FloatingCallContent.initials(of: name)
+      ?? FloatingCallPerson.initials(of: name)
     let trackId = (person["nativeVideoTrackId"] as? String)?
       .trimmingCharacters(in: .whitespaces)
     self.trackId = trackId?.isEmpty == false ? trackId : nil
@@ -165,14 +162,29 @@ struct FloatingCallContent {
     avatarUrl = (person["avatarUrl"] as? String).flatMap(URL.init(string:))
     avatarFallbackUrl = (person["avatarFallbackUrl"] as? String).flatMap(URL.init(string:))
     avatarAuthToken = person["avatarAuthToken"] as? String
-    backgroundColor = NSColor(argb: map["backgroundColor"]) ?? .black
-    profileColor = NSColor(argb: map["profileBackgroundColor"]) ?? .darkGray
-    controls = FloatingCallControls(map["desktopControls"] as? [String: Any])
   }
 
   private static func initials(of name: String) -> String {
     let words = name.split(separator: " ").prefix(2)
     return words.compactMap(\.first).map(String.init).joined().uppercased()
+  }
+}
+
+/// The cells the app sends, one above the other in its order.
+struct FloatingCallContent {
+  let people: [FloatingCallPerson]
+  let backgroundColor: NSColor
+  let profileColor: NSColor
+  let controls: FloatingCallControls?
+
+  init?(_ map: [String: Any]?) {
+    guard let map, map["type"] as? String == "videoCall",
+      let people = map["participants"] as? [[String: Any]], !people.isEmpty
+    else { return nil }
+    self.people = people.map(FloatingCallPerson.init)
+    backgroundColor = NSColor(argb: map["backgroundColor"]) ?? .black
+    profileColor = NSColor(argb: map["profileBackgroundColor"]) ?? .darkGray
+    controls = FloatingCallControls(map["desktopControls"] as? [String: Any])
   }
 }
 
@@ -185,13 +197,28 @@ final class FloatingCallPanel: NSPanel {
 
   private let callView: FloatingCallView
 
-  /// The header, over the video at 16:9.
-  static func size(width: CGFloat) -> NSSize {
-    NSSize(width: width, height: FloatingCallView.headerHeight + width * 9 / 16)
+  /// The header, over the cells at 16:9 one above the other, narrower if
+  /// they would be taller than [maxHeight].
+  static func size(
+    width: CGFloat,
+    cells: Int,
+    maxHeight: CGFloat = .greatestFiniteMagnitude
+  ) -> NSSize {
+    let count = CGFloat(max(cells, 1))
+    let gaps = FloatingCallView.cellGap * (count - 1)
+    let heightPerWidth = count * 9 / 16
+    let fitted = min(
+      width,
+      max(0, (maxHeight - FloatingCallView.headerHeight - gaps) / heightPerWidth)
+    )
+    return NSSize(
+      width: fitted,
+      height: FloatingCallView.headerHeight + gaps + fitted * heightPerWidth
+    )
   }
 
   init(onAction: @escaping (FloatingCallAction) -> Void) {
-    let size = FloatingCallPanel.size(width: FloatingCallPanel.defaultWidth)
+    let size = FloatingCallPanel.size(width: FloatingCallPanel.defaultWidth, cells: 1)
     callView = FloatingCallView(frame: NSRect(origin: .zero, size: size), onAction: onAction)
     super.init(
       contentRect: NSRect(origin: .zero, size: size),
@@ -214,11 +241,34 @@ final class FloatingCallPanel: NSPanel {
   override var canBecomeKey: Bool { true }
 
   func show(_ content: FloatingCallContent) {
-    title = content.name
+    title = content.people.first?.name ?? ""
+    let cells = content.people.count
+    let isNewCount = cells != callView.cellCount
     callView.show(content)
-    guard !isVisible, !isMiniaturized else { return }
-    setFrame(FloatingCallPanel.lastFrame ?? defaultFrame(), display: true)
-    orderFrontRegardless()
+    guard !isMiniaturized else { return }
+    if !isVisible {
+      let anchor = FloatingCallPanel.lastFrame ?? defaultFrame(cells: cells)
+      setFrame(fitting(anchor, cells: cells), display: true)
+      orderFrontRegardless()
+    } else if isNewCount {
+      setFrame(fitting(frame, cells: cells), display: true)
+    }
+  }
+
+  /// [anchor]'s width and top-left corner, as tall as [cells] need, kept on
+  /// the screen.
+  func fitting(_ anchor: NSRect, cells: Int) -> NSRect {
+    let visible = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+    let size = FloatingCallPanel.size(width: anchor.width, cells: cells, maxHeight: visible.height)
+    var fitted = NSRect(
+      x: anchor.minX,
+      y: anchor.maxY - size.height,
+      width: size.width,
+      height: size.height
+    )
+    if fitted.minY < visible.minY { fitted.origin.y = visible.minY }
+    if fitted.maxY > visible.maxY { fitted.origin.y = visible.maxY - fitted.height }
+    return fitted
   }
 
   func dismiss() {
@@ -227,9 +277,13 @@ final class FloatingCallPanel: NSPanel {
     orderOut(nil)
   }
 
-  private func defaultFrame() -> NSRect {
+  private func defaultFrame(cells: Int) -> NSRect {
     let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
-    let size = FloatingCallPanel.size(width: FloatingCallPanel.defaultWidth)
+    let size = FloatingCallPanel.size(
+      width: FloatingCallPanel.defaultWidth,
+      cells: cells,
+      maxHeight: visible.height
+    )
     return NSRect(
       x: visible.maxX - size.width - FloatingCallPanel.margin,
       y: visible.minY + FloatingCallPanel.margin,
@@ -248,13 +302,8 @@ final class FloatingCallPanel: NSPanel {
   }
 }
 
-final class FloatingCallView: NSView, RTCVideoViewDelegate {
+final class FloatingCallView: NSView {
   private let onAction: (FloatingCallAction) -> Void
-  private let videoView = RTCMTLVideoView(frame: .zero)
-  private let avatar = AvatarView()
-  private let nameLabel = NSTextField(labelWithString: "")
-  private let muteIcon = NSImageView()
-  private let caption = NSView()
   private let header = NSView()
   private let muteButton: CircleButton
   private let cameraButton: CircleButton
@@ -265,10 +314,12 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
   private let closeButton: CircleButton
 
   static let headerHeight: CGFloat = 30
+  static let cellGap: CGFloat = 2
 
-  private var videoSize = CGSize.zero
-  private var track: RTCVideoTrack?
-  private var trackId: String?
+  /// The cells in the app's order, each keeping its video as they move.
+  private var stages: [FloatingCallStage] = []
+  var cellCount: Int { stages.count }
+
   private var dragStart: NSPoint?
   private var didDrag = false
 
@@ -306,24 +357,6 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
     layer?.borderWidth = 1
     layer?.borderColor = NSColor.white.withAlphaComponent(0.3).cgColor
 
-    videoView.delegate = self
-    addSubview(videoView)
-    addSubview(avatar)
-
-    nameLabel.textColor = .white
-    nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
-    nameLabel.lineBreakMode = .byTruncatingTail
-    muteIcon.image = NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
-    muteIcon.contentTintColor = .white
-    muteIcon.imageScaling = .scaleProportionallyDown
-    caption.wantsLayer = true
-    caption.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.5).cgColor
-    caption.layer?.cornerRadius = FloatingCallView.captionHeight / 2
-    caption.addSubview(nameLabel)
-    caption.addSubview(muteIcon)
-    addSubview(caption)
-
     header.wantsLayer = true
     header.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.92).cgColor
     minimizeButton.onPress = { [weak self] in self?.window?.miniaturize(nil) }
@@ -345,17 +378,22 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
 
   func show(_ content: FloatingCallContent) {
     layer?.backgroundColor = content.backgroundColor.cgColor
-    nameLabel.stringValue = content.name
-    muteIcon.isHidden = !content.isMuted
     showControls(content.controls)
-    avatar.show(content)
-    attach(trackId: content.showsVideo ? content.trackId : nil)
-    videoView.isHidden = track == nil
-    avatar.isHidden = track != nil
+    let shown = Dictionary(stages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let next = content.people.map { shown[$0.id] ?? FloatingCallStage(id: $0.id) }
+    for stage in stages where !next.contains(where: { $0 === stage }) {
+      stage.stopVideo()
+      stage.removeFromSuperview()
+    }
+    for (stage, person) in zip(next, content.people) {
+      if stage.superview == nil { addSubview(stage, positioned: .below, relativeTo: header) }
+      stage.show(person, profileColor: content.profileColor)
+    }
+    stages = next
     needsLayout = true
   }
 
-  func stopVideo() { attach(trackId: nil) }
+  func stopVideo() { stages.forEach { $0.stopVideo() } }
 
   /// Without controls, only the window's own buttons work.
   private func showControls(_ controls: FloatingCallControls?) {
@@ -383,65 +421,22 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
     button.tint = isOff ? .black : .white
   }
 
-  private func attach(trackId: String?) {
-    guard trackId != self.trackId else { return }
-    track?.remove(videoView)
-    track = nil
-    self.trackId = trackId
-    videoSize = .zero
-    guard let trackId, let found = WebRTCTracks.video(id: trackId) else { return }
-    found.add(videoView)
-    track = found
-  }
-
   override func layout() {
     super.layout()
     let headerHeight = FloatingCallView.headerHeight
     header.frame = CGRect(x: 0, y: bounds.height - headerHeight, width: bounds.width, height: headerHeight)
     layoutHeader()
 
-    let stage = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - headerHeight))
-    if videoSize.width > 0, videoSize.height > 0, stage.height > 0 {
-      let scale = min(stage.width / videoSize.width, stage.height / videoSize.height)
-      let size = CGSize(width: videoSize.width * scale, height: videoSize.height * scale)
-      videoView.frame = CGRect(
-        x: (stage.width - size.width) / 2,
-        y: (stage.height - size.height) / 2,
-        width: size.width,
-        height: size.height
-      )
-    } else {
-      videoView.frame = stage
+    // The first cell at the top, under the header.
+    guard !stages.isEmpty else { return }
+    let gap = FloatingCallView.cellGap
+    let area = max(0, bounds.height - headerHeight)
+    let count = CGFloat(stages.count)
+    let height = max(0, (area - gap * (count - 1)) / count)
+    for (index, stage) in stages.enumerated() {
+      let y = area - CGFloat(index + 1) * height - CGFloat(index) * gap
+      stage.frame = CGRect(x: 0, y: y, width: bounds.width, height: height)
     }
-    avatar.frame = stage
-    layoutCaption()
-  }
-
-  private static let captionHeight: CGFloat = 22
-  private static let captionPadding: CGFloat = 10
-  private static let iconSize: CGFloat = 12
-  private static let iconGap: CGFloat = 5
-
-  private func layoutCaption() {
-    let height = FloatingCallView.captionHeight
-    let padding = FloatingCallView.captionPadding
-    let icon = muteIcon.isHidden ? 0 : FloatingCallView.iconGap + FloatingCallView.iconSize
-    let maxLabel = bounds.width - 16 - padding * 2 - icon
-    let label = nameLabel.fittingSize
-    let labelWidth = max(0, min(label.width, maxLabel))
-    nameLabel.frame = CGRect(
-      x: padding,
-      y: (height - label.height) / 2,
-      width: labelWidth,
-      height: label.height
-    )
-    muteIcon.frame = CGRect(
-      x: padding + labelWidth + FloatingCallView.iconGap,
-      y: (height - FloatingCallView.iconSize) / 2,
-      width: FloatingCallView.iconSize,
-      height: FloatingCallView.iconSize
-    )
-    caption.frame = CGRect(x: 8, y: 8, width: padding * 2 + labelWidth + icon, height: height)
   }
 
   /// The call's buttons from the start, the window's from the end.
@@ -471,13 +466,6 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
   override func resetCursorRects() {
     super.resetCursorRects()
     addCursorRect(resizeCornerRect, cursor: .crosshair)
-  }
-
-  func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {
-    DispatchQueue.main.async { [weak self] in
-      self?.videoSize = size
-      self?.needsLayout = true
-    }
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -511,22 +499,15 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
     dragStart = now
   }
 
-  /// Wider or narrower, the video staying 16:9 and the top-left corner put.
+  /// Wider or narrower, each cell staying 16:9 and the top-left corner put.
   private func resize(_ window: NSWindow, by dx: CGFloat) {
     let width = min(
       max(window.frame.width + dx, FloatingCallView.minWidth),
       FloatingCallView.maxWidth
     )
-    let size = FloatingCallPanel.size(width: width)
-    window.setFrame(
-      NSRect(
-        x: window.frame.minX,
-        y: window.frame.maxY - size.height,
-        width: size.width,
-        height: size.height
-      ),
-      display: true
-    )
+    let anchor = NSRect(x: window.frame.minX, y: window.frame.minY, width: width, height: window.frame.height)
+    guard let panel = window as? FloatingCallPanel else { return }
+    window.setFrame(panel.fitting(anchor, cells: max(stages.count, 1)), display: true)
   }
 
   override func mouseUp(with event: NSEvent) {
@@ -535,6 +516,122 @@ final class FloatingCallView: NSView, RTCVideoViewDelegate {
       isResizing = false
     }
     if !didDrag { onAction(.returnToCall) }
+  }
+}
+
+/// One cell: the person's video, or their picture, with their name.
+final class FloatingCallStage: NSView, RTCVideoViewDelegate {
+  let id: String
+  private let videoView = RTCMTLVideoView(frame: .zero)
+  private let avatar = AvatarView()
+  private let nameLabel = NSTextField(labelWithString: "")
+  private let muteIcon = NSImageView()
+  private let caption = NSView()
+
+  private var videoSize = CGSize.zero
+  private var track: RTCVideoTrack?
+  private var trackId: String?
+
+  private static let captionHeight: CGFloat = 22
+  private static let captionPadding: CGFloat = 10
+  private static let iconSize: CGFloat = 12
+  private static let iconGap: CGFloat = 5
+
+  init(id: String) {
+    self.id = id
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.masksToBounds = true
+
+    videoView.delegate = self
+    addSubview(videoView)
+    addSubview(avatar)
+
+    nameLabel.textColor = .white
+    nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
+    nameLabel.lineBreakMode = .byTruncatingTail
+    muteIcon.image = NSImage(systemSymbolName: "mic.slash.fill", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+    muteIcon.contentTintColor = .white
+    muteIcon.imageScaling = .scaleProportionallyDown
+    caption.wantsLayer = true
+    caption.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.5).cgColor
+    caption.layer?.cornerRadius = FloatingCallStage.captionHeight / 2
+    caption.addSubview(nameLabel)
+    caption.addSubview(muteIcon)
+    addSubview(caption)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  func show(_ person: FloatingCallPerson, profileColor: NSColor) {
+    nameLabel.stringValue = person.name
+    muteIcon.isHidden = !person.isMuted
+    avatar.show(person, profileColor: profileColor)
+    attach(trackId: person.showsVideo ? person.trackId : nil)
+    videoView.isHidden = track == nil
+    avatar.isHidden = track != nil
+    needsLayout = true
+  }
+
+  func stopVideo() { attach(trackId: nil) }
+
+  private func attach(trackId: String?) {
+    guard trackId != self.trackId else { return }
+    track?.remove(videoView)
+    track = nil
+    self.trackId = trackId
+    videoSize = .zero
+    guard let trackId, let found = WebRTCTracks.video(id: trackId) else { return }
+    found.add(videoView)
+    track = found
+  }
+
+  override func layout() {
+    super.layout()
+    if videoSize.width > 0, videoSize.height > 0, bounds.height > 0 {
+      let scale = min(bounds.width / videoSize.width, bounds.height / videoSize.height)
+      let size = CGSize(width: videoSize.width * scale, height: videoSize.height * scale)
+      videoView.frame = CGRect(
+        x: (bounds.width - size.width) / 2,
+        y: (bounds.height - size.height) / 2,
+        width: size.width,
+        height: size.height
+      )
+    } else {
+      videoView.frame = bounds
+    }
+    avatar.frame = bounds
+    layoutCaption()
+  }
+
+  private func layoutCaption() {
+    let height = FloatingCallStage.captionHeight
+    let padding = FloatingCallStage.captionPadding
+    let icon = muteIcon.isHidden ? 0 : FloatingCallStage.iconGap + FloatingCallStage.iconSize
+    let maxLabel = bounds.width - 16 - padding * 2 - icon
+    let label = nameLabel.fittingSize
+    let labelWidth = max(0, min(label.width, maxLabel))
+    nameLabel.frame = CGRect(
+      x: padding,
+      y: (height - label.height) / 2,
+      width: labelWidth,
+      height: label.height
+    )
+    muteIcon.frame = CGRect(
+      x: padding + labelWidth + FloatingCallStage.iconGap,
+      y: (height - FloatingCallStage.iconSize) / 2,
+      width: FloatingCallStage.iconSize,
+      height: FloatingCallStage.iconSize
+    )
+    caption.frame = CGRect(x: 8, y: 8, width: padding * 2 + labelWidth + icon, height: height)
+  }
+
+  func videoView(_ videoView: RTCVideoRenderer, didChangeVideoSize size: CGSize) {
+    DispatchQueue.main.async { [weak self] in
+      self?.videoSize = size
+      self?.needsLayout = true
+    }
   }
 }
 
@@ -560,10 +657,10 @@ final class AvatarView: NSView {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-  func show(_ content: FloatingCallContent) {
-    circle.layer?.backgroundColor = content.profileColor.cgColor
-    initials.stringValue = content.initials
-    load(content.avatarUrl ?? content.avatarFallbackUrl, token: content.avatarAuthToken)
+  func show(_ person: FloatingCallPerson, profileColor: NSColor) {
+    circle.layer?.backgroundColor = profileColor.cgColor
+    initials.stringValue = person.initials
+    load(person.avatarUrl ?? person.avatarFallbackUrl, token: person.avatarAuthToken)
   }
 
   override func layout() {
