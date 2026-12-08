@@ -84,6 +84,8 @@ void main() {
   test('setNativeContent sends iOS video call participants', () async {
     await platform.setNativeContent(
       NativePipContent.videoCall(
+        cellColor: const Color(0xFF292929),
+        speakingColor: const Color(0xFF7F85F5),
         participants: const [
           PipParticipant(
             id: 'remote',
@@ -93,6 +95,7 @@ void main() {
             avatarFallbackUrl: 'https://example.com/fallback.png',
             avatarFallbackText: 'Guest',
             isCameraEnabled: true,
+            isSpeaking: true,
           ),
           PipParticipant(
             id: 'local',
@@ -111,6 +114,8 @@ void main() {
       'backgroundColor': null,
       'fallbackBackgroundColor': null,
       'profileBackgroundColor': null,
+      'cellColor': 0xFF292929,
+      'speakingColor': 0xFF7F85F5,
       'iosPreferredContentSize': null,
       'iosLocalPreviewWidthRatio': null,
       'desktopControls': null,
@@ -126,6 +131,8 @@ void main() {
           'isLocal': false,
           'isMuted': false,
           'isCameraEnabled': true,
+          'isSpeaking': true,
+          'isScreen': false,
         },
         {
           'id': 'local',
@@ -138,6 +145,8 @@ void main() {
           'isLocal': true,
           'isMuted': true,
           'isCameraEnabled': false,
+          'isSpeaking': false,
+          'isScreen': false,
         },
       ],
     });

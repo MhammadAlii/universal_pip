@@ -152,6 +152,8 @@ class MethodChannelUniversalPip extends UniversalPipPlatform {
             ?.toARGB32(),
         'profileBackgroundColor': content.videoCallProfileBackgroundColor
             ?.toARGB32(),
+        'cellColor': content.videoCallCellColor?.toARGB32(),
+        'speakingColor': content.videoCallSpeakingColor?.toARGB32(),
         'iosPreferredContentSize': _serializeSize(
           content.iosVideoCallPreferredContentSize,
         ),
@@ -170,6 +172,8 @@ class MethodChannelUniversalPip extends UniversalPipPlatform {
                 'isLocal': participant.isLocal,
                 'isMuted': participant.isMuted,
                 'isCameraEnabled': participant.isCameraEnabled,
+                'isSpeaking': participant.isSpeaking,
+                'isScreen': participant.isScreen,
               },
             )
             .toList(),

@@ -17,6 +17,8 @@ class NativePipContent {
     this.videoCallBackgroundColor,
     this.videoCallFallbackBackgroundColor,
     this.videoCallProfileBackgroundColor,
+    this.videoCallCellColor,
+    this.videoCallSpeakingColor,
     this.iosVideoCallPreferredContentSize,
     this.iosVideoCallLocalPreviewWidthRatio,
     this.desktopControls,
@@ -47,6 +49,8 @@ class NativePipContent {
     Color? backgroundColor,
     Color? fallbackBackgroundColor,
     Color? profileBackgroundColor,
+    Color? cellColor,
+    Color? speakingColor,
     Size? iosPreferredContentSize,
     double? iosLocalPreviewWidthRatio,
     DesktopPipControls? desktopControls,
@@ -57,6 +61,8 @@ class NativePipContent {
       videoCallBackgroundColor: backgroundColor,
       videoCallFallbackBackgroundColor: fallbackBackgroundColor,
       videoCallProfileBackgroundColor: profileBackgroundColor,
+      videoCallCellColor: cellColor,
+      videoCallSpeakingColor: speakingColor,
       iosVideoCallPreferredContentSize: iosPreferredContentSize,
       iosVideoCallLocalPreviewWidthRatio: iosLocalPreviewWidthRatio,
       desktopControls: desktopControls,
@@ -73,6 +79,12 @@ class NativePipContent {
   final Color? videoCallBackgroundColor;
   final Color? videoCallFallbackBackgroundColor;
   final Color? videoCallProfileBackgroundColor;
+
+  /// Behind each participant without video in the macOS window.
+  final Color? videoCallCellColor;
+
+  /// The outline of whoever speaks in the macOS window.
+  final Color? videoCallSpeakingColor;
   final Size? iosVideoCallPreferredContentSize;
   final double? iosVideoCallLocalPreviewWidthRatio;
   final DesktopPipControls? desktopControls;

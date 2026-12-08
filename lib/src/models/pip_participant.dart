@@ -14,6 +14,8 @@ class PipParticipant {
     this.isLocal = false,
     this.isMuted = false,
     this.isCameraEnabled = true,
+    this.isSpeaking = false,
+    this.isScreen = false,
   });
 
   final String id;
@@ -57,6 +59,13 @@ class PipParticipant {
   final bool isLocal;
   final bool isMuted;
   final bool isCameraEnabled;
+
+  /// Outlined with the content's speaking color by the macOS window.
+  final bool isSpeaking;
+
+  /// The screen this participant shares, rather than their camera. The macOS
+  /// window draws a line between it and the people after it.
+  final bool isScreen;
 
   bool get hasVideo =>
       isCameraEnabled &&

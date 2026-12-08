@@ -144,6 +144,8 @@ struct FloatingCallPerson {
   let trackId: String?
   let showsVideo: Bool
   let isMuted: Bool
+  let isSpeaking: Bool
+  let isScreen: Bool
   let avatarUrl: URL?
   let avatarFallbackUrl: URL?
   let avatarAuthToken: String?
@@ -159,6 +161,8 @@ struct FloatingCallPerson {
     self.trackId = trackId?.isEmpty == false ? trackId : nil
     showsVideo = (person["isCameraEnabled"] as? Bool ?? false) && self.trackId != nil
     isMuted = person["isMuted"] as? Bool ?? false
+    isSpeaking = person["isSpeaking"] as? Bool ?? false
+    isScreen = person["isScreen"] as? Bool ?? false
     avatarUrl = (person["avatarUrl"] as? String).flatMap(URL.init(string:))
     avatarFallbackUrl = (person["avatarFallbackUrl"] as? String).flatMap(URL.init(string:))
     avatarAuthToken = person["avatarAuthToken"] as? String
@@ -170,12 +174,25 @@ struct FloatingCallPerson {
   }
 }
 
+/// How the cells stack: how many, and whether a line parts the shared screen
+/// from the people under it.
+struct FloatingCallShape: Equatable {
+  var cells = 1
+  var isSplit = false
+}
+
 /// The cells the app sends, one above the other in its order.
 struct FloatingCallContent {
   let people: [FloatingCallPerson]
   let backgroundColor: NSColor
   let profileColor: NSColor
+  let cellColor: NSColor
+  let speakingColor: NSColor
   let controls: FloatingCallControls?
+
+  var shape: FloatingCallShape {
+    FloatingCallShape(cells: people.count, isSplit: people.count > 1 && people[0].isScreen)
+  }
 
   init?(_ map: [String: Any]?) {
     guard let map, map["type"] as? String == "videoCall",
@@ -184,6 +201,8 @@ struct FloatingCallContent {
     self.people = people.map(FloatingCallPerson.init)
     backgroundColor = NSColor(argb: map["backgroundColor"]) ?? .black
     profileColor = NSColor(argb: map["profileBackgroundColor"]) ?? .darkGray
+    cellColor = NSColor(argb: map["cellColor"]) ?? NSColor(white: 0.16, alpha: 1)
+    speakingColor = NSColor(argb: map["speakingColor"]) ?? .controlAccentColor
     controls = FloatingCallControls(map["desktopControls"] as? [String: Any])
   }
 }
@@ -201,24 +220,21 @@ final class FloatingCallPanel: NSPanel {
   /// they would be taller than [maxHeight].
   static func size(
     width: CGFloat,
-    cells: Int,
+    shape: FloatingCallShape,
     maxHeight: CGFloat = .greatestFiniteMagnitude
   ) -> NSSize {
-    let count = CGFloat(max(cells, 1))
-    let gaps = FloatingCallView.cellGap * (count - 1)
-    let heightPerWidth = count * 9 / 16
-    let fitted = min(
-      width,
-      max(0, (maxHeight - FloatingCallView.headerHeight - gaps) / heightPerWidth)
-    )
-    return NSSize(
-      width: fitted,
-      height: FloatingCallView.headerHeight + gaps + fitted * heightPerWidth
-    )
+    let inset = FloatingCallView.inset(shape)
+    let chrome = FloatingCallView.headerHeight + inset * 2 + FloatingCallView.gaps(shape)
+    let heightPerWidth = CGFloat(max(shape.cells, 1)) * 9 / 16
+    let cellWidth = max(0, min(width - inset * 2, (maxHeight - chrome) / heightPerWidth))
+    return NSSize(width: cellWidth + inset * 2, height: chrome + cellWidth * heightPerWidth)
   }
 
   init(onAction: @escaping (FloatingCallAction) -> Void) {
-    let size = FloatingCallPanel.size(width: FloatingCallPanel.defaultWidth, cells: 1)
+    let size = FloatingCallPanel.size(
+      width: FloatingCallPanel.defaultWidth,
+      shape: FloatingCallShape()
+    )
     callView = FloatingCallView(frame: NSRect(origin: .zero, size: size), onAction: onAction)
     super.init(
       contentRect: NSRect(origin: .zero, size: size),
@@ -242,27 +258,28 @@ final class FloatingCallPanel: NSPanel {
 
   func show(_ content: FloatingCallContent) {
     title = content.people.first?.name ?? ""
-    let cells = content.people.count
-    let isNewCount = cells != callView.cellCount
+    let shape = content.shape
+    let isNewShape = shape != callView.shape
     callView.show(content)
     guard !isMiniaturized else { return }
     if !isVisible {
-      let anchor = FloatingCallPanel.lastFrame ?? defaultFrame(cells: cells)
-      setFrame(fitting(anchor, cells: cells), display: true)
+      let anchor = FloatingCallPanel.lastFrame ?? defaultFrame(shape: shape)
+      setFrame(fitting(anchor, shape: shape), display: true)
       orderFrontRegardless()
-    } else if isNewCount {
-      setFrame(fitting(frame, cells: cells), display: true)
+    } else if isNewShape {
+      setFrame(fitting(frame, shape: shape), display: true)
     }
   }
 
-  /// [anchor]'s width and top-left corner, as tall as [cells] need, kept on
-  /// the screen.
-  func fitting(_ anchor: NSRect, cells: Int) -> NSRect {
+  /// [anchor]'s width, as tall as [shape] needs, kept on the screen. Its
+  /// bottom-right corner stays put, as the Windows window's does, or its
+  /// top-left one while the user drags the bottom-right one.
+  func fitting(_ anchor: NSRect, shape: FloatingCallShape, keepsTopLeft: Bool = false) -> NSRect {
     let visible = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
-    let size = FloatingCallPanel.size(width: anchor.width, cells: cells, maxHeight: visible.height)
+    let size = FloatingCallPanel.size(width: anchor.width, shape: shape, maxHeight: visible.height)
     var fitted = NSRect(
-      x: anchor.minX,
-      y: anchor.maxY - size.height,
+      x: keepsTopLeft ? anchor.minX : anchor.maxX - size.width,
+      y: keepsTopLeft ? anchor.maxY - size.height : anchor.minY,
       width: size.width,
       height: size.height
     )
@@ -277,11 +294,11 @@ final class FloatingCallPanel: NSPanel {
     orderOut(nil)
   }
 
-  private func defaultFrame(cells: Int) -> NSRect {
+  private func defaultFrame(shape: FloatingCallShape) -> NSRect {
     let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
     let size = FloatingCallPanel.size(
       width: FloatingCallPanel.defaultWidth,
-      cells: cells,
+      shape: shape,
       maxHeight: visible.height
     )
     return NSRect(
@@ -312,13 +329,27 @@ final class FloatingCallView: NSView {
   private let returnButton: CircleButton
   private let minimizeButton: CircleButton
   private let closeButton: CircleButton
+  private let separator = NSView()
 
   static let headerHeight: CGFloat = 30
-  static let cellGap: CGFloat = 2
+
+  /// Around the cells and between them, when there are several.
+  static let cellSpacing: CGFloat = 6
+  static let cellRadius: CGFloat = 8
+  private static let separatorInset: CGFloat = 6
+
+  static func inset(_ shape: FloatingCallShape) -> CGFloat {
+    shape.cells > 1 ? cellSpacing : 0
+  }
+
+  /// Between the cells, with the line under the shared screen.
+  static func gaps(_ shape: FloatingCallShape) -> CGFloat {
+    cellSpacing * CGFloat(max(shape.cells - 1, 0)) + (shape.isSplit ? cellSpacing + 1 : 0)
+  }
 
   /// The cells in the app's order, each keeping its video as they move.
   private var stages: [FloatingCallStage] = []
-  var cellCount: Int { stages.count }
+  private(set) var shape = FloatingCallShape()
 
   private var dragStart: NSPoint?
   private var didDrag = false
@@ -361,6 +392,9 @@ final class FloatingCallView: NSView {
     header.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.92).cgColor
     minimizeButton.onPress = { [weak self] in self?.window?.miniaturize(nil) }
     (callButtons + windowButtons).forEach(header.addSubview)
+    separator.wantsLayer = true
+    separator.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
+    addSubview(separator)
     addSubview(header)
   }
 
@@ -385,11 +419,13 @@ final class FloatingCallView: NSView {
       stage.stopVideo()
       stage.removeFromSuperview()
     }
+    let isCard = content.people.count > 1
     for (stage, person) in zip(next, content.people) {
       if stage.superview == nil { addSubview(stage, positioned: .below, relativeTo: header) }
-      stage.show(person, profileColor: content.profileColor)
+      stage.show(person, in: content, isCard: isCard)
     }
     stages = next
+    shape = content.shape
     needsLayout = true
   }
 
@@ -428,14 +464,26 @@ final class FloatingCallView: NSView {
     layoutHeader()
 
     // The first cell at the top, under the header.
+    separator.isHidden = !shape.isSplit
     guard !stages.isEmpty else { return }
-    let gap = FloatingCallView.cellGap
-    let area = max(0, bounds.height - headerHeight)
-    let count = CGFloat(stages.count)
-    let height = max(0, (area - gap * (count - 1)) / count)
+    let inset = FloatingCallView.inset(shape)
+    let gap = FloatingCallView.cellSpacing
+    let width = max(0, bounds.width - inset * 2)
+    let height = max(
+      0,
+      (bounds.height - headerHeight - inset * 2 - FloatingCallView.gaps(shape))
+        / CGFloat(stages.count)
+    )
+    var y = bounds.height - headerHeight - inset
     for (index, stage) in stages.enumerated() {
-      let y = area - CGFloat(index + 1) * height - CGFloat(index) * gap
-      stage.frame = CGRect(x: 0, y: y, width: bounds.width, height: height)
+      if index > 0 { y -= gap }
+      if index == 1, shape.isSplit {
+        let lineInset = inset + FloatingCallView.separatorInset
+        separator.frame = CGRect(x: lineInset, y: y - 1, width: max(0, bounds.width - lineInset * 2), height: 1)
+        y -= 1 + gap
+      }
+      y -= height
+      stage.frame = CGRect(x: inset, y: y, width: width, height: height)
     }
   }
 
@@ -507,7 +555,7 @@ final class FloatingCallView: NSView {
     )
     let anchor = NSRect(x: window.frame.minX, y: window.frame.minY, width: width, height: window.frame.height)
     guard let panel = window as? FloatingCallPanel else { return }
-    window.setFrame(panel.fitting(anchor, cells: max(stages.count, 1)), display: true)
+    window.setFrame(panel.fitting(anchor, shape: shape, keepsTopLeft: true), display: true)
   }
 
   override func mouseUp(with event: NSEvent) {
@@ -564,13 +612,21 @@ final class FloatingCallStage: NSView, RTCVideoViewDelegate {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-  func show(_ person: FloatingCallPerson, profileColor: NSColor) {
+  /// With several cells, each is a card of its own; whoever speaks is
+  /// outlined either way.
+  func show(_ person: FloatingCallPerson, in content: FloatingCallContent, isCard: Bool) {
     nameLabel.stringValue = person.name
     muteIcon.isHidden = !person.isMuted
-    avatar.show(person, profileColor: profileColor)
+    avatar.show(person, profileColor: content.profileColor)
     attach(trackId: person.showsVideo ? person.trackId : nil)
     videoView.isHidden = track == nil
     avatar.isHidden = track != nil
+    layer?.backgroundColor = (track != nil || person.isScreen ? NSColor.black : content.cellColor).cgColor
+    layer?.cornerRadius = isCard ? FloatingCallView.cellRadius : 0
+    layer?.borderWidth = person.isSpeaking ? 2 : (isCard ? 1 : 0)
+    layer?.borderColor = (person.isSpeaking
+      ? content.speakingColor
+      : NSColor.white.withAlphaComponent(0.08)).cgColor
     needsLayout = true
   }
 
